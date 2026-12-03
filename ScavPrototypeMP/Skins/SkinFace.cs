@@ -146,6 +146,7 @@ internal static class SkinFace {
             return;
         }
 
+        Body body = face.body;
         if (sprites.Count > 0) {
             CaptureFaceStock(face);
         }
@@ -163,23 +164,28 @@ internal static class SkinFace {
         SkinTrace.Event("face-apply", SkinTrace.FaceApplySummary(face, sprites)
             + " " + SkinTrace.BodyState(face.body));
 
-        face.defaultHead = ReplaceSprite(headBase, sprites);
-        face.defaultHeadMouth = ReplaceSprite(mouthBase, sprites);
-        face.defaultHeadMouthHalf = ReplaceSprite(mouthHalfBase, sprites);
-        face.eyesGone = ReplaceSprite(eyesGoneBase, sprites);
-        face.eyesGoneHealed = ReplaceSprite(eyesGoneHealedBase, sprites);
+        face.defaultHead = ReplaceSprite(headBase, sprites, body);
+        face.defaultHeadMouth = ReplaceSprite(mouthBase, sprites, body);
+        face.defaultHeadMouthHalf = ReplaceSprite(mouthHalfBase, sprites, body);
+        face.eyesGone = ReplaceSprite(eyesGoneBase, sprites, body);
+        face.eyesGoneHealed = ReplaceSprite(eyesGoneHealedBase, sprites, body);
 
         if (face.nosebleedSprite != null) {
             DefaultSpriteExport.Capture(face.nosebleedSprite.sprite);
 
             SkinSpriteReplacer replacer = face.nosebleedSprite.GetComponent<SkinSpriteReplacer>();
             if (replacer == null) {
-                replacer = SkinSpriteReplacer.Attach(face.nosebleedSprite, sprites);
+                replacer = SkinSpriteReplacer.Attach(face.nosebleedSprite, sprites, body);
                 replacer.Apply();
             } else {
-                replacer.SetSprites(sprites);
+                replacer.SetSprites(sprites, body);
             }
         }
+
+        // the head and the eyes are assigned every frame. a replacer on each
+        // renderer maps that frame's sprite and sets the side flip.
+        EnsureReplacer(face.head, body, sprites);
+        EnsureReplacer(face.eyes, body, sprites);
 
         if (face.disfiguredHead != null) {
             for (int i = 0; i < face.disfiguredHead.Length; i++) {
@@ -187,7 +193,7 @@ internal static class SkinFace {
                 if (stock != null && stock.DisfiguredHead != null && i < stock.DisfiguredHead.Length) {
                     basis = stock.DisfiguredHead[i];
                 }
-                face.disfiguredHead[i] = ReplaceSprite(basis, sprites);
+                face.disfiguredHead[i] = ReplaceSprite(basis, sprites, body);
             }
         }
 
@@ -197,7 +203,7 @@ internal static class SkinFace {
                 if (stock != null && stock.DisfiguredHeadHeal != null && i < stock.DisfiguredHeadHeal.Length) {
                     basis = stock.DisfiguredHeadHeal[i];
                 }
-                face.disfiguredHeadHeal[i] = ReplaceSprite(basis, sprites);
+                face.disfiguredHeadHeal[i] = ReplaceSprite(basis, sprites, body);
             }
         }
 
@@ -208,8 +214,8 @@ internal static class SkinFace {
                 if (stock != null && stock.Eyes != null && i < stock.Eyes.Length) {
                     basis = stock.Eyes[i];
                 }
-                eye.front = ReplaceSprite(basis.front, sprites);
-                eye.back = ReplaceSprite(basis.back, sprites);
+                eye.front = ReplaceSprite(basis.front, sprites, body);
+                eye.back = ReplaceSprite(basis.back, sprites, body);
                 face.eyeList[i] = eye;
             }
         }
@@ -235,18 +241,32 @@ internal static class SkinFace {
             + " " + SkinTrace.BodyState(face.body));
     }
 
-    private static Sprite ReplaceSprite(Sprite s) {
-        return ReplaceSprite(s, SpriteReplacerPlugin.LoadedSprites);
+    private static void EnsureReplacer(SpriteRenderer renderer, Body body,
+        IReadOnlyDictionary<string, Sprite> sprites) {
+        if (renderer == null) {
+            return;
+        }
+
+        DefaultSpriteExport.Capture(renderer.sprite);
+
+        SkinSpriteReplacer replacer = renderer.GetComponent<SkinSpriteReplacer>();
+        if (replacer == null) {
+            replacer = SkinSpriteReplacer.Attach(renderer, sprites, body);
+            replacer.Apply();
+        } else {
+            replacer.SetSprites(sprites, body);
+        }
     }
 
-    private static Sprite ReplaceSprite(Sprite s, IReadOnlyDictionary<string, Sprite> sprites) {
+    private static Sprite ReplaceSprite(Sprite s, IReadOnlyDictionary<string, Sprite> sprites, Body body) {
         DefaultSpriteExport.Capture(s);
 
         if (s == null) {
             return null;
         }
 
-        if (sprites != null && sprites.TryGetValue(s.name, out Sprite r) && r != null) {
+        if (sprites != null && SpriteReplacerPlugin.TryGetSprite(sprites, s.name, body, LimbSide.None,
+                out Sprite r, out _) && r != null) {
             return r;
         }
 

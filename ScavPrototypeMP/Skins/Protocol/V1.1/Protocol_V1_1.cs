@@ -8,23 +8,8 @@ using System.Text;
 using UnityEngine;
 #endif
 
-// V1.1: the left-facing twins, the zip protocol marker and the local skin's twins.
-
-// V1.1: the game mirrors a body that faces left, so a left sprite is stored mirrored.
-internal sealed partial class SkinGrid {
-    internal SkinGrid Mirrored() {
-        SkinGrid flipped = new SkinGrid { Width = Width, Height = Height, Rgba = new byte[Rgba.Length] };
-        for (int y = 0; y < Height; y++) {
-            for (int x = 0; x < Width; x++) {
-                int from = (y * Width + x) * 4;
-                int to = (y * Width + (Width - 1 - x)) * 4;
-                Array.Copy(Rgba, from, flipped.Rgba, to, 4);
-            }
-        }
-
-        return flipped;
-    }
-}
+// V1.1: the left sprites, the zip protocol marker and the side lookup.
+// A left sprite is stored as drawn. The renderer flips it to cancel the body mirror.
 
 // V1.1: the optional "left" section, shaped like "skins". a sprite without one uses its right sprite.
 internal sealed partial class SkinJsonSet {
@@ -32,16 +17,6 @@ internal sealed partial class SkinJsonSet {
 }
 
 internal static partial class SkinJson {
-    internal const string LeftSuffix = "_left";
-
-    internal static bool IsLeftName(string name) {
-        return name != null && name.Length > LeftSuffix.Length && name.EndsWith(LeftSuffix, StringComparison.Ordinal);
-    }
-
-    internal static string RightNameOf(string leftName) {
-        return IsLeftName(leftName) ? leftName.Substring(0, leftName.Length - LeftSuffix.Length) : leftName;
-    }
-
     // V1, and the left section when the file says skinProtocol 1.1 or later.
     internal static bool TryParse(string json, int species, out SkinJsonSet set, out string error) {
         if (!TryParseV1(json, species, out set, out JObject root, out error)) {
@@ -111,7 +86,8 @@ internal static partial class SkinJsonFile {
                 continue;
             }
 
-            built.Lefts[pair.Key] = ToSprite(pair.Key + SkinJson.LeftSuffix, pair.Value.Mirrored(), built.Textures);
+            // stored as drawn. the shoe and the head flip it to cancel the body mirror.
+            built.Lefts[pair.Key] = ToSprite(pair.Key, pair.Value, built.Textures);
         }
 
         WarnBadColors(slotRoot, set);
@@ -165,7 +141,7 @@ internal static partial class SkinJsonFile {
             entries.Add(RightPngEntry(name, set.Right[name]));
             if (!IsWoundName(name) && set.Left.TryGetValue(name, out SkinGrid left)) {
                 // as drawn, the receiver mirrors it.
-                entries.Add(new KeyValuePair<string, byte[]>("Body/" + name + SkinJson.LeftSuffix + ".png", Encode(left)));
+                entries.Add(new KeyValuePair<string, byte[]>("Body/" + name + SideSprites.LeftSuffix + ".png", Encode(left)));
             }
         }
 
@@ -175,14 +151,11 @@ internal static partial class SkinJsonFile {
     }
 }
 
-// V1.1: the protocol marker and the left-facing twins of a skin zip.
+// V1.1: the protocol marker and the side sprites of a skin zip.
 internal sealed partial class MpSkinPackage {
     // "1.0" when the zip has no marker entry.
     internal string Protocol = MpSkinProtocol.Legacy;
     internal bool SupportsLeft;
-    // left twins by right sprite name, already mirrored.
-    internal readonly Dictionary<string, Sprite> LeftSprites = new Dictionary<string, Sprite>();
-    private readonly List<Sprite> _rightsWithLeft = new List<Sprite>();
 
     // old clients skip protocol.json and still read the right-facing sprites.
     private static void WriteProtocolMarker(ZipArchive zip) {
@@ -222,207 +195,15 @@ internal sealed partial class MpSkinPackage {
         return true;
     }
 
-    // the wound view has no left twins, and a 1.0 zip has none at all.
-    private bool AcceptsLeftEntry(string folder) {
+    // the wound view has no side sprites, and a 1.0 zip has none at all.
+    private bool AcceptsSideEntry(string folder) {
         return SupportsLeft && folder != "WoundView";
-    }
-
-    private bool HasSprite(string name, bool isLeft) {
-        return isLeft ? LeftSprites.ContainsKey(SkinJson.RightNameOf(name)) : Sprites.ContainsKey(name);
-    }
-
-    private void AddLeftSprite(string name, Texture2D texture) {
-        SkinFacing.MirrorTexture(texture);
-        Sprite sprite = Sprite.Create(texture,
-            new Rect(0, 0, texture.width, texture.height),
-            new Vector2(0.5f, 0.5f), 8f);
-        sprite.name = name;
-        Textures.Add(texture);
-        LeftSprites[SkinJson.RightNameOf(name)] = sprite;
-    }
-
-    // a twin without its right sprite is dropped.
-    private void LinkLeftSprites() {
-        foreach (KeyValuePair<string, Sprite> pair in LeftSprites) {
-            if (Sprites.TryGetValue(pair.Key, out Sprite right)) {
-                SkinFacing.Link(right, pair.Value);
-                _rightsWithLeft.Add(right);
-            }
-        }
-    }
-
-    private void DisposeLeft() {
-        foreach (Sprite right in _rightsWithLeft) {
-            SkinFacing.Unlink(right);
-        }
-
-        _rightsWithLeft.Clear();
-        foreach (Sprite left in LeftSprites.Values) {
-            if (left != null) {
-                UnityEngine.Object.Destroy(left);
-            }
-        }
-
-        LeftSprites.Clear();
-    }
-}
-
-// V1.1: the left twins of the local skin while it loads. a reload unlinks the old ones first.
-internal static class LocalSkinLeft {
-    private static readonly List<Sprite> LinkedRights = new List<Sprite>();
-    private static readonly HashSet<Sprite> LinkedTwins = new HashSet<Sprite>();
-    private static readonly Dictionary<string, Sprite> Pending = new Dictionary<string, Sprite>(StringComparer.Ordinal);
-
-    internal static void Reset() {
-        foreach (Sprite right in LinkedRights) {
-            SkinFacing.Unlink(right);
-        }
-
-        LinkedRights.Clear();
-        LinkedTwins.Clear();
-        Pending.Clear();
-    }
-
-    // the local skin's twins are local art too, for the default leak check.
-    internal static bool IsLocalTwin(Sprite sprite) {
-        return sprite != null && LinkedTwins.Contains(sprite);
-    }
-
-    internal static void Add(string rightName, Sprite leftMirrored) {
-        Pending[rightName] = leftMirrored;
-    }
-
-    // a <name>_left.png file, stored mirrored because the game mirrors the body.
-    internal static void LoadFile(string file, string leftName) {
-        Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-        tex.filterMode = FilterMode.Point;
-        if (!ImageConversion.LoadImage(tex, File.ReadAllBytes(file))) {
-            UnityEngine.Object.Destroy(tex);
-            SpriteReplacerPlugin.Log.LogWarning("Could not decode sprite: " + file);
-            return;
-        }
-
-        SkinFacing.MirrorTexture(tex);
-        Sprite sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 8f);
-        sprite.name = leftName;
-        Pending[SkinJson.RightNameOf(leftName)] = sprite;
-    }
-
-    // a twin needs its right sprite.
-    internal static void Link(IReadOnlyDictionary<string, Sprite> rights) {
-        foreach (KeyValuePair<string, Sprite> pair in Pending) {
-            if (rights.TryGetValue(pair.Key, out Sprite right)) {
-                SkinFacing.Link(right, pair.Value);
-                LinkedRights.Add(right);
-                LinkedTwins.Add(pair.Value);
-            } else {
-                SpriteReplacerPlugin.Log.LogWarning("Left-facing sprite " + pair.Value.name + " has no right-facing " + pair.Key + ". Skipped.");
-                UnityEngine.Object.Destroy(pair.Value);
-            }
-        }
-
-        Pending.Clear();
-    }
-}
-
-// left twins of skin sprites, stored mirrored because the game mirrors a body that faces left.
-internal static class SkinFacing {
-    private static readonly Dictionary<Sprite, Sprite> LeftOfRight = new Dictionary<Sprite, Sprite>();
-    private static readonly Dictionary<Sprite, Sprite> RightOfLeft = new Dictionary<Sprite, Sprite>();
-
-    internal static int LinkCount => LeftOfRight.Count;
-
-    internal static void Link(Sprite right, Sprite leftMirrored) {
-        if (ReferenceEquals(right, null) || ReferenceEquals(leftMirrored, null)) {
-            return;
-        }
-
-        Unlink(right);
-        LeftOfRight[right] = leftMirrored;
-        RightOfLeft[leftMirrored] = right;
-    }
-
-    internal static void Unlink(Sprite right) {
-        if (ReferenceEquals(right, null)) {
-            return;
-        }
-
-        if (LeftOfRight.TryGetValue(right, out Sprite left)) {
-            LeftOfRight.Remove(right);
-            if (!ReferenceEquals(left, null)) {
-                RightOfLeft.Remove(left);
-            }
-        }
-    }
-
-    // runs in the sprite setter, so the body is only looked up for a sprite with a twin.
-    internal static Sprite Choose(SpriteRenderer renderer, Sprite value) {
-        if (LeftOfRight.Count == 0 || renderer == null || value == null) {
-            return value;
-        }
-
-        bool isRight = LeftOfRight.TryGetValue(value, out Sprite left);
-        Sprite right = null;
-        bool isLeft = !isRight && RightOfLeft.TryGetValue(value, out right);
-        if (!isRight && !isLeft) {
-            return value;
-        }
-
-        Body body = renderer.GetComponentInParent<Body>();
-        if (body == null) {
-            return value;
-        }
-
-        if (!body.isRight) {
-            return isRight && left != null ? left : value;
-        }
-
-        return isLeft && right != null ? right : value;
-    }
-
-    // setting each sprite again runs Choose. the renderers of a body are collected once.
-    internal static void Refresh(Body body) {
-        if (LeftOfRight.Count == 0 || body == null) {
-            return;
-        }
-
-        BodyRenderers cache = body.GetComponent<BodyRenderers>();
-        if (cache == null) {
-            cache = body.gameObject.AddComponent<BodyRenderers>();
-            cache.Renderers = body.GetComponentsInChildren<SpriteRenderer>(true);
-        }
-
-        foreach (SpriteRenderer renderer in cache.Renderers) {
-            if (renderer == null) {
-                continue;
-            }
-
-            Sprite current = renderer.sprite;
-            if (current != null && (LeftOfRight.ContainsKey(current) || RightOfLeft.ContainsKey(current))) {
-                renderer.sprite = current;
-            }
-        }
-    }
-
-    private sealed class BodyRenderers : MonoBehaviour {
-        internal SpriteRenderer[] Renderers;
-    }
-
-    internal static void MirrorTexture(Texture2D texture) {
-        int width = texture.width;
-        Color32[] pixels = texture.GetPixels32();
-        for (int row = 0; row < texture.height; row++) {
-            System.Array.Reverse(pixels, row * width, width);
-        }
-
-        texture.SetPixels32(pixels);
-        texture.Apply(false);
     }
 }
 
 internal static class BodySwitchDirPatch {
     private static void Postfix(Body __instance) {
-        SkinFacing.Refresh(__instance);
+        SpriteReplacerPlugin.OnBodyDirectionChanged(__instance);
     }
 }
 #endif

@@ -18,6 +18,19 @@ internal static class DefaultSpriteExport {
     private static readonly Dictionary<string, Sprite> Captured =
         new Dictionary<string, Sprite>(StringComparer.Ordinal);
 
+    // a side or copy sprite keeps the base name, so check its key too.
+    private static readonly string[] ArtSuffixes =
+    {
+        SideSprites.LeftSuffix,
+        SideSprites.RightSuffix,
+        SideSprites.FrontSuffix,
+        SideSprites.BackSuffix,
+        SideSprites.LeftSuffix + SideSprites.FrontSuffix,
+        SideSprites.LeftSuffix + SideSprites.BackSuffix,
+        SideSprites.RightSuffix + SideSprites.FrontSuffix,
+        SideSprites.RightSuffix + SideSprites.BackSuffix
+    };
+
     internal static void Capture(Sprite sprite) {
         if (sprite == null) {
             return;
@@ -33,13 +46,31 @@ internal static class DefaultSpriteExport {
         }
 
         // loaded replacements keep the stock name. never record them as vanilla.
-        if (SpriteReplacerPlugin.LoadedSprites != null &&
-            SpriteReplacerPlugin.LoadedSprites.TryGetValue(name, out Sprite loaded) &&
-            ReferenceEquals(loaded, sprite)) {
+        if (IsLoadedArt(name, sprite)) {
             return;
         }
 
         Captured[name] = sprite;
+    }
+
+    private static bool IsLoadedArt(string name, Sprite sprite) {
+        Dictionary<string, Sprite> loadedSprites = SpriteReplacerPlugin.LoadedSprites;
+        if (loadedSprites == null) {
+            return false;
+        }
+
+        if (loadedSprites.TryGetValue(name, out Sprite loaded) && ReferenceEquals(loaded, sprite)) {
+            return true;
+        }
+
+        for (int i = 0; i < ArtSuffixes.Length; i++) {
+            if (loadedSprites.TryGetValue(name + ArtSuffixes[i], out loaded)
+                && ReferenceEquals(loaded, sprite)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool TryGetStock(string name, out Sprite sprite) {
@@ -68,6 +99,8 @@ internal static class DefaultSpriteExport {
     }
 
     // an edited file is never overwritten. delete one png to get a fresh copy.
+    // a Body or Head sprite also gets a _right and a _left template, so each
+    // side can be edited from the stock art.
     internal static int ExportNew() {
         if (Captured.Count == 0) {
             return 0;
@@ -83,23 +116,29 @@ internal static class DefaultSpriteExport {
 
             // milky and dune head masks are not the exp panel sprites.
             string root = Path.Combine(SpriteReplacerPlugin.SpeciesRoot(SpeciesFolder(pair.Key)), FolderName);
-            string path = Path.Combine(root, folder, pair.Key + ".png");
-            if (File.Exists(path)) {
-                continue;
+            string dir = Path.Combine(root, folder);
+
+            written += Write(dir, pair.Key + ".png", pair.Value, false);
+
+            // the wound view has no facing direction.
+            if (folder == "Body" || folder == "Head") {
+                // the stock art faces right. the game mirrors it to face left,
+                // so the left template is the mirrored stock art.
+                written += Write(dir, pair.Key + SideSprites.RightSuffix + ".png", pair.Value, false);
+                written += Write(dir, pair.Key + SideSprites.LeftSuffix + ".png", pair.Value, true);
             }
 
-            byte[] png = Encode(pair.Value);
-            if (png == null) {
-                continue;
-            }
-
-            try {
-                Directory.CreateDirectory(Path.Combine(root, folder));
-                File.WriteAllBytes(path, png);
-                written++;
-            } catch (Exception ex) {
-                SpriteReplacerPlugin.Log.LogWarning(
-                    "Could not export default sprite " + path + ": " + ex.Message);
+            // five body sprites are drawn on two limbs. give each copy its own
+            // template, so a skin can colour the left and right limb apart.
+            if (folder == "Body" && LimbParts.IsSharedPart(pair.Key)) {
+                written += Write(dir, pair.Key + SideSprites.LeftSuffix + SideSprites.FrontSuffix + ".png",
+                    pair.Value, true);
+                written += Write(dir, pair.Key + SideSprites.LeftSuffix + SideSprites.BackSuffix + ".png",
+                    pair.Value, true);
+                written += Write(dir, pair.Key + SideSprites.RightSuffix + SideSprites.FrontSuffix + ".png",
+                    pair.Value, false);
+                written += Write(dir, pair.Key + SideSprites.RightSuffix + SideSprites.BackSuffix + ".png",
+                    pair.Value, false);
             }
         }
 
@@ -108,6 +147,28 @@ internal static class DefaultSpriteExport {
         }
 
         return written;
+    }
+
+    private static int Write(string dir, string fileName, Sprite sprite, bool mirror) {
+        string path = Path.Combine(dir, fileName);
+        if (File.Exists(path)) {
+            return 0;
+        }
+
+        byte[] png = Encode(sprite, mirror);
+        if (png == null) {
+            return 0;
+        }
+
+        try {
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(path, png);
+            return 1;
+        } catch (Exception ex) {
+            SpriteReplacerPlugin.Log.LogWarning(
+                "Could not export default sprite " + path + ": " + ex.Message);
+            return 0;
+        }
     }
 
     internal static int ExportLoadedWoundViews() {
@@ -332,7 +393,7 @@ internal static class DefaultSpriteExport {
             return false;
         }
 
-        byte[] png = Encode(sprite);
+        byte[] png = Encode(sprite, false);
         if (png == null) {
             return false;
         }
@@ -348,13 +409,14 @@ internal static class DefaultSpriteExport {
         }
     }
 
-    private static byte[] Encode(Sprite sprite) {
+    private static byte[] Encode(Sprite sprite, bool mirror) {
         Texture2D source = null;
 
         RenderTexture rt = null;
         RenderTexture previous = RenderTexture.active;
         Texture2D full = null;
         Texture2D cropped = null;
+        Texture2D flipped = null;
 
         try {
             source = sprite.texture;
@@ -395,6 +457,13 @@ internal static class DefaultSpriteExport {
                 image = cropped;
             }
 
+            if (mirror) {
+                flipped = Mirror(image);
+                if (flipped != null) {
+                    image = flipped;
+                }
+            }
+
             return ImageConversion.EncodeToPNG(image);
         } catch (Exception ex) {
             SpriteReplacerPlugin.Log.LogWarning(
@@ -406,6 +475,10 @@ internal static class DefaultSpriteExport {
                 RenderTexture.ReleaseTemporary(rt);
             }
 
+            if (flipped != null) {
+                UnityEngine.Object.Destroy(flipped);
+            }
+
             if (cropped != null) {
                 UnityEngine.Object.Destroy(cropped);
             }
@@ -414,5 +487,30 @@ internal static class DefaultSpriteExport {
                 UnityEngine.Object.Destroy(full);
             }
         }
+    }
+
+    // horizontal mirror. the left template is the stock art as the game shows
+    // it when the player faces left.
+    private static Texture2D Mirror(Texture2D source) {
+        int width = source.width;
+        int height = source.height;
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
+
+        Color32[] pixels = source.GetPixels32();
+        Color32[] mirrored = new Color32[pixels.Length];
+
+        for (int y = 0; y < height; y++) {
+            int row = y * width;
+            for (int x = 0; x < width; x++) {
+                mirrored[row + width - 1 - x] = pixels[row + x];
+            }
+        }
+
+        Texture2D result = new Texture2D(width, height, TextureFormat.RGBA32, false);
+        result.SetPixels32(mirrored);
+        result.Apply();
+        return result;
     }
 }

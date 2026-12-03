@@ -2,15 +2,18 @@ using HarmonyLib;
 using System.Collections.Generic;
 using UnityEngine;
 
-// name swap on the sprite setter, so a later expression keeps the skin.
+// name swap on the sprite setter, so a later expression keeps the skin. the
+// limb copy selects a per-limb file when the skin has one.
 public sealed class SkinSpriteReplacer : MonoBehaviour {
     public SpriteRenderer Renderer { get; private set; }
     public Sprite Original { get; private set; }
     public bool Active { get; private set; }
     public IReadOnlyDictionary<string, Sprite> Sprites { get; private set; }
+    public Body Body { get; private set; }
+    internal LimbSide LimbPart { get; private set; }
 
     public static SkinSpriteReplacer Attach(SpriteRenderer renderer,
-        IReadOnlyDictionary<string, Sprite> sprites) {
+        IReadOnlyDictionary<string, Sprite> sprites, Body body = null) {
         SkinSpriteReplacer replacer = renderer.GetComponent<SkinSpriteReplacer>();
         if (replacer == null) {
             replacer = renderer.gameObject.AddComponent<SkinSpriteReplacer>();
@@ -36,11 +39,17 @@ public sealed class SkinSpriteReplacer : MonoBehaviour {
 
         replacer.Renderer = renderer;
         replacer.Sprites = sprites;
+        replacer.Body = body;
+        replacer.LimbPart = LimbParts.Of(renderer.gameObject.name);
         return replacer;
     }
 
-    public void SetSprites(IReadOnlyDictionary<string, Sprite> sprites) {
+    public void SetSprites(IReadOnlyDictionary<string, Sprite> sprites, Body body) {
         Sprites = sprites;
+        Body = body;
+        if (Renderer != null) {
+            LimbPart = LimbParts.Of(Renderer.gameObject.name);
+        }
         Apply();
     }
 
@@ -56,13 +65,33 @@ public sealed class SkinSpriteReplacer : MonoBehaviour {
         }
 
         if (Renderer.sprite == null || Sprites == null) {
+            SpriteReplacerPlugin.ApplySideFlip(Renderer, false, Body);
             return;
         }
 
-        if (Sprites.TryGetValue(Renderer.sprite.name, out Sprite replacement) &&
-            !IsDestroyed(replacement)) {
+        if (SpriteReplacerPlugin.TryGetSprite(Sprites, Renderer.sprite.name, Body, LimbPart,
+            out Sprite replacement, out bool side)) {
             Renderer.sprite = replacement;
         }
+
+        SpriteReplacerPlugin.ApplySideFlip(Renderer, side, Body);
+    }
+
+    internal bool TryMap(Sprite value, out Sprite result) {
+        result = value;
+        if (!Active || value == null || Sprites == null) {
+            return false;
+        }
+
+        if (!SpriteReplacerPlugin.TryGetSprite(Sprites, value.name, Body, LimbPart,
+            out Sprite replacement, out bool side)) {
+            SpriteReplacerPlugin.ApplySideFlip(Renderer, false, Body);
+            return false;
+        }
+
+        result = replacement;
+        SpriteReplacerPlugin.ApplySideFlip(Renderer, side, Body);
+        return true;
     }
 
     public void Restore() {
@@ -75,6 +104,7 @@ public sealed class SkinSpriteReplacer : MonoBehaviour {
             return;
         }
 
+        SpriteReplacerPlugin.ApplySideFlip(Renderer, false, Body);
         Sprite stock = ResolveStock();
         if (stock != null) {
             Renderer.sprite = stock;
@@ -115,7 +145,7 @@ internal static class SkinSpritePatch {
 
         SkinSpriteReplacer replacer = __instance.GetComponent<SkinSpriteReplacer>();
         if (replacer != null && replacer.Active && value != null && replacer.Sprites != null
-            && replacer.Sprites.TryGetValue(value.name, out Sprite replacement) && replacement != null) {
+            && replacer.TryMap(value, out Sprite replacement)) {
             value = replacement;
             Body owner = __instance.GetComponentInParent<Body>();
             if (owner != null && !MpBody.CanApply(owner)
@@ -124,8 +154,5 @@ internal static class SkinSpritePatch {
                 SkinTrace.NoteDefaultLeak("sprite-set", owner);
             }
         }
-
-        // limbs have no replacer, so this runs for every renderer.
-        value = SkinFacing.Choose(__instance, value);
     }
 }

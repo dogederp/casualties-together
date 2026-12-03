@@ -81,7 +81,7 @@ internal sealed partial class MpSkinPackage {
             }
 
             foreach (ZipArchiveEntry entry in zip.Entries) {
-                if (!MpSkinRules.EntryCountOk(++entries, package.SupportsLeft)) {
+                if (!MpSkinRules.EntryCountOk(++entries)) {
                     return Reject(package);
                 }
 
@@ -100,18 +100,25 @@ internal sealed partial class MpSkinPackage {
                     continue;
                 }
 
-                string name = Path.GetFileNameWithoutExtension(parts[1]);
+                string fileName = Path.GetFileNameWithoutExtension(parts[1]);
                 // older saves put head pngs in the Body folder. the sprite name is what the body looks up.
-                if (!SkinImporter.IsPackableSpriteName(name)) {
+                if (!SkinImporter.IsPackableSpriteName(fileName)) {
                     continue;
                 }
 
-                bool isLeft = SkinJson.IsLeftName(name);
-                if (isLeft && !package.AcceptsLeftEntry(folder)) {
-                    continue;
+                string name = fileName;
+                string key = fileName;
+                if (SideSprites.TryParse(fileName, out string baseName, out bool hasFacing,
+                    out bool isRight, out LimbSide limbSide)) {
+                    if (!package.AcceptsSideEntry(folder)) {
+                        continue;
+                    }
+
+                    name = baseName;
+                    key = SideSprites.Key(baseName, hasFacing, isRight, limbSide);
                 }
 
-                if (package.HasSprite(name, isLeft)) {
+                if (package.Sprites.ContainsKey(key)) {
                     continue;
                 }
 
@@ -157,17 +164,12 @@ internal sealed partial class MpSkinPackage {
                     continue;
                 }
 
-                if (isLeft) {
-                    package.AddLeftSprite(name, texture);
-                    continue;
-                }
-
                 Sprite sprite = Sprite.Create(texture,
                     new Rect(0, 0, texture.width, texture.height),
                     new Vector2(0.5f, 0.5f), 8f);
                 sprite.name = name;
                 package.Textures.Add(texture);
-                package.Sprites[name] = sprite;
+                package.Sprites[key] = sprite;
 
                 if (folder == "WoundView" && HasColorPixels(texture)) {
                     package.ColoredWoundSprites.Add(name);
@@ -178,15 +180,12 @@ internal sealed partial class MpSkinPackage {
             return Reject(package);
         }
 
-        package.LinkLeftSprites();
         content.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
         package.ContentHash = Hex(content.Hash);
         return package.Sprites.Count == 0 ? Reject(package) : package;
     }
 
     internal void Dispose() {
-        DisposeLeft();
-
         if (Sprites != null) {
             foreach (Sprite sprite in Sprites.Values) {
                 if (sprite != null) {

@@ -100,11 +100,31 @@ internal static class SpeciesAliases {
         Alias(sprites, "headOuterDune", "headoutline");
     }
 
+    private static readonly string[] AliasSuffixes =
+    {
+        "",
+        SideSprites.LeftSuffix,
+        SideSprites.RightSuffix,
+        SideSprites.FrontSuffix,
+        SideSprites.BackSuffix,
+        SideSprites.LeftSuffix + SideSprites.FrontSuffix,
+        SideSprites.LeftSuffix + SideSprites.BackSuffix,
+        SideSprites.RightSuffix + SideSprites.FrontSuffix,
+        SideSprites.RightSuffix + SideSprites.BackSuffix
+    };
+
     private static void Alias(IDictionary<string, Sprite> sprites, string liveName, string sourceName) {
         if (sprites == null || string.IsNullOrEmpty(liveName) || string.IsNullOrEmpty(sourceName)) {
             return;
         }
 
+        for (int i = 0; i < AliasSuffixes.Length; i++) {
+            string suffix = AliasSuffixes[i];
+            AliasOne(sprites, liveName + suffix, sourceName + suffix);
+        }
+    }
+
+    private static void AliasOne(IDictionary<string, Sprite> sprites, string liveName, string sourceName) {
         if (sprites.ContainsKey(liveName)) {
             return;
         }

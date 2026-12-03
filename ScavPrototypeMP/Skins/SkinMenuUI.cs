@@ -13,6 +13,9 @@ internal static class SkinMenuUI {
     private const string CommunityUrl = "https://casutogether.com/";
     private const string SkinFileFilter =
         "Skin files (*.json;*.zip;*.casutogether)\0*.json;*.zip;*.casutogether\0All files\0*.*\0";
+    // every preview fits in this box, so a wide head does not fill the card.
+    private const float PreviewWidth = 120f;
+    private const float PreviewHeight = 84f;
 
     private static GameObject _canvas;
     private static GraphicRaycaster _canvasRaycaster;
@@ -627,7 +630,7 @@ internal static class SkinMenuUI {
         previewObj.transform.SetParent(card.transform, false);
         RectTransform previewRect = previewObj.AddComponent<RectTransform>();
         SetRect(previewRect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(0f, 14f), new Vector2(216f, 96f));
+            new Vector2(0f, 14f), new Vector2(PreviewWidth, PreviewHeight));
 
         Image preview = previewObj.AddComponent<Image>();
         preview.sprite = LoadHeadPreview(slot);
@@ -721,9 +724,9 @@ internal static class SkinMenuUI {
 
     // the head a card shows, by species. old slots keep the experiment names, so they are the later choices.
     private static readonly string[][] PreviewNames = {
-        new[] { "experimentHead", "experimentHeadBack" },
-        new[] { "milkyheadback", "experimentHeadBack" },
-        new[] { "duneHeadBack", "experimentHeadBack" }
+        new[] { "experimentHead", "experimentHeadBack", "experimentHeadBackMouth", "experimentHeadBackMouthMini" },
+        new[] { "milkyheadback", "milkyheadbackmouthopen", "milkyheadbackmouthhalfopen", "experimentHead", "experimentHeadBack" },
+        new[] { "duneHeadBack", "duneHeadMouth", "duneHeadMouthHalf", "experimentHead", "experimentHeadBack" }
     };
 
     // the open eyes drawn over that head, by species, with the experiment name as the second choice like the head.

@@ -241,10 +241,6 @@ internal static class SkinTrace {
             return false;
         }
 
-        if (LocalSkinLeft.IsLocalTwin(sprite)) {
-            return true;
-        }
-
         Dictionary<string, Sprite> loaded = SpriteReplacerPlugin.LoadedSprites;
         if (loaded == null) {
             return false;

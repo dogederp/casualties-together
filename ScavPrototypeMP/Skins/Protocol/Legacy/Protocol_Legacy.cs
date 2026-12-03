@@ -9,21 +9,26 @@ using UnityEngine;
 
 // Legacy: one PNG per sprite in a slot's Body, Head and WoundView folders, named like the sprite.
 internal static class LegacySkinFolder {
-    // names ending in _left are V1.1 twins and go to onLeftFile, except in the wound view, which has none.
+    // a Body or Head file with a side or copy suffix goes under its full key. the wound view has none.
     internal static void Load(string folder, bool isWoundView, IDictionary<string, Sprite> into,
-        ISet<string> coloredWound, Action<string, string> onLeftFile) {
+        ISet<string> coloredWound) {
         if (!Directory.Exists(folder)) {
             return;
         }
 
         foreach (string file in Directory.GetFiles(folder, "*.png")) {
-            string spriteName = Path.GetFileNameWithoutExtension(file);
-            if (SkinJson.IsLeftName(spriteName)) {
-                if (!isWoundView) {
-                    onLeftFile(file, spriteName);
+            string fileName = Path.GetFileNameWithoutExtension(file);
+            string key = fileName;
+            string spriteName = fileName;
+
+            if (SideSprites.TryParse(fileName, out string baseName, out bool hasFacing,
+                out bool isRight, out LimbSide limbSide)) {
+                if (isWoundView) {
+                    continue;
                 }
 
-                continue;
+                spriteName = baseName;
+                key = SideSprites.Key(baseName, hasFacing, isRight, limbSide);
             }
 
             byte[] data = File.ReadAllBytes(file);
@@ -37,7 +42,7 @@ internal static class LegacySkinFolder {
 
             Sprite sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 8f);
             sprite.name = spriteName;
-            into[spriteName] = sprite;
+            into[key] = sprite;
 
             if (isWoundView && HasColorPixels(tex)) {
                 coloredWound.Add(spriteName);

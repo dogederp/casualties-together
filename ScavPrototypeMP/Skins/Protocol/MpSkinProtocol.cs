@@ -3,7 +3,7 @@ using System.Globalization;
 using Newtonsoft.Json.Linq;
 
 // the "skinProtocol" string of a skin file or of the zip's protocol.json. none is 1.0, the original protocol.
-// 1.1 adds _left twins.
+// 1.1 adds the side and copy suffixes. an older client skips a suffix it does not know.
 internal static class MpSkinProtocol {
     internal const string MarkerEntry = "protocol.json";
     internal const string VersionField = "skinProtocol";

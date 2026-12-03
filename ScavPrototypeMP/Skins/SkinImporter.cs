@@ -119,12 +119,15 @@ internal static class SkinImporter {
         new HashSet<string>(HeadNames.Concat(SpeciesLiveNames), StringComparer.Ordinal);
 
     internal static bool IsPackableSpriteName(string name) {
-        if (SkinJson.IsLeftName(name)) {
-            return IsBodyOrHeadName(SkinJson.RightNameOf(name));
+        if (string.IsNullOrEmpty(name)) {
+            return false;
         }
 
-        return !string.IsNullOrEmpty(name)
-            && (KnownNames.Contains(name) || WoundViewNames.Contains(name) || SpeciesLiveNames.Contains(name));
+        if (SideSprites.TryParse(name, out string baseName, out _, out _, out _)) {
+            return IsBodyOrHeadName(baseName);
+        }
+
+        return KnownNames.Contains(name) || WoundViewNames.Contains(name) || SpeciesLiveNames.Contains(name);
     }
 
     private static bool IsBodyOrHeadName(string name) {
@@ -136,8 +139,12 @@ internal static class SkinImporter {
             return true;
         }
 
-        return SkinJson.IsLeftName(name) && !ReferenceEquals(allowed, WoundViewNames)
-            && allowed.Contains(SkinJson.RightNameOf(name));
+        if (ReferenceEquals(allowed, WoundViewNames)) {
+            return false;
+        }
+
+        return SideSprites.TryParse(name, out string baseName, out _, out _, out _)
+            && allowed.Contains(baseName);
     }
 
     // which species folder the open menu tab is writing into. -1 is the live body.
@@ -202,15 +209,15 @@ internal static class SkinImporter {
         HashSet<string> woundViewSet = new HashSet<string>(StringComparer.Ordinal);
 
         if (hasBody) {
-            CheckFolder(bodyDir, "Body", slot, BodyNames, bodySet, result);
+            result.BodyCount = CheckFolder(bodyDir, "Body", slot, BodyAllowed, bodySet, result);
         }
 
         if (hasHead) {
-            CheckFolder(headDir, "Head", slot, HeadNames, headSet, result);
+            result.HeadCount = CheckFolder(headDir, "Head", slot, HeadAllowed, headSet, result);
         }
 
         if (hasWoundView) {
-            CheckFolder(woundViewDir, "WoundView", slot, WoundViewNames, woundViewSet, result);
+            result.WoundViewCount = CheckFolder(woundViewDir, "WoundView", slot, WoundViewNames, woundViewSet, result);
         }
 
         foreach (string name in bodySet) {
@@ -218,10 +225,6 @@ internal static class SkinImporter {
                 result.Errors.Add("Sprite name appears in both Body and Head: " + name);
             }
         }
-
-        result.BodyCount = bodySet.Count;
-        result.HeadCount = headSet.Count;
-        result.WoundViewCount = woundViewSet.Count;
 
         if (result.TotalCount == 0) {
             result.Errors.Add("No PNG files with known sprite names were found.");
@@ -365,7 +368,9 @@ internal static class SkinImporter {
 
         List<string> headFiles = new List<string>();
         foreach (string png in GetPngFiles(bodyDir)) {
-            if (HeadNames.Contains(Path.GetFileNameWithoutExtension(png))) {
+            string name = Path.GetFileNameWithoutExtension(png);
+            name = SideSprites.BaseName(name);
+            if (HeadNames.Contains(name)) {
                 headFiles.Add(png);
             }
         }
@@ -488,14 +493,15 @@ internal static class SkinImporter {
         }
     }
 
-    private static void CheckFolder(string folder, string subfolder, string slot,
+    private static int CheckFolder(string folder, string subfolder, string slot,
         HashSet<string> allowed, HashSet<string> present, SkinCheckResult result) {
+        int count = 0;
         string[] files;
         try {
             files = Directory.GetFiles(folder);
         } catch (Exception ex) {
             result.Errors.Add("Cannot read " + subfolder + ": " + ex.Message);
-            return;
+            return 0;
         }
 
         foreach (string file in files) {
@@ -509,12 +515,13 @@ internal static class SkinImporter {
                 continue;
             }
 
-            if (!present.Add(name)) {
-                continue;
-            }
-
-            CheckPng(file, name, subfolder, slot, result);
+            string baseName = SideSprites.BaseName(name);
+            count++;
+            present.Add(baseName);
+            CheckPng(file, name, baseName, subfolder, slot, result);
         }
+
+        return count;
     }
 
     private static HashSet<string> AllowedNamesFor(string subfolder) {
@@ -529,7 +536,8 @@ internal static class SkinImporter {
         return WoundViewNames;
     }
 
-    private static void CheckPng(string file, string name, string subfolder, string slot, SkinCheckResult result) {
+    private static void CheckPng(string file, string name, string baseName, string subfolder, string slot,
+        SkinCheckResult result) {
         Texture2D tex = null;
         try {
             byte[] data = File.ReadAllBytes(file);
@@ -542,7 +550,12 @@ internal static class SkinImporter {
 
             int targetWidth;
             int targetHeight;
-            if (TryGetTargetSize(slot, subfolder, name, out targetWidth, out targetHeight)) {
+            bool sized = TryGetTargetSize(slot, subfolder, name, out targetWidth, out targetHeight);
+            if (!sized && !string.Equals(name, baseName, StringComparison.Ordinal)) {
+                sized = TryGetTargetSize(slot, subfolder, baseName, out targetWidth, out targetHeight);
+            }
+
+            if (sized) {
                 if (targetWidth != tex.width || targetHeight != tex.height) {
                     result.Warnings.Add("Size differs for " + name + ".png: " + tex.width + "x" + tex.height +
                                         ", slot has " + targetWidth + "x" + targetHeight + ".");

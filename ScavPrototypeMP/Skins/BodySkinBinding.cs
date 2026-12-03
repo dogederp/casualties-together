@@ -7,6 +7,7 @@ public sealed class BodySkinBinding : MonoBehaviour {
     private readonly List<SpriteRenderer> _renderers = new List<SpriteRenderer>();
     private IReadOnlyDictionary<string, Sprite> _sprites;
     private IReadOnlyDictionary<string, Sprite> _package;
+    private Body _body;
 
     internal string SetName { get; private set; }
 
@@ -43,6 +44,9 @@ public sealed class BodySkinBinding : MonoBehaviour {
         if (body == null) {
             return;
         }
+
+        _body = body;
+        SpriteReplacerPlugin.EnsureDirectionWatcher(body);
 
         _package = package ?? sprites;
         SetName = setName ?? "";
@@ -86,14 +90,14 @@ public sealed class BodySkinBinding : MonoBehaviour {
         int replaced = 0;
         int missed = 0;
         System.Text.StringBuilder missedNames = new System.Text.StringBuilder();
-        Body body = GetComponent<Body>();
+        Body body = _body != null ? _body : GetComponent<Body>();
         foreach (SpriteRenderer renderer in _renderers) {
             if (renderer == null || renderer.sprite == null) {
                 continue;
             }
 
             string before = renderer.sprite.name;
-            SkinSpriteReplacer replacer = SkinSpriteReplacer.Attach(renderer, _sprites);
+            SkinSpriteReplacer replacer = SkinSpriteReplacer.Attach(renderer, _sprites, body);
             replacer.Apply();
             _replacers.Add(replacer);
             string after = renderer.sprite != null ? renderer.sprite.name : "-";

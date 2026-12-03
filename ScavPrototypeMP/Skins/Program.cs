@@ -541,7 +541,6 @@ public class SpriteReplacerPlugin : MonoBehaviour {
 
 
     private static void LoadCharacterSprites(string character) {
-        LocalSkinLeft.Reset();
         LoadedSprites.Clear();
         ColoredWoundSprites.Clear();
 
@@ -554,7 +553,6 @@ public class SpriteReplacerPlugin : MonoBehaviour {
             LoadSpritesFromFolder(character, "WoundView");
         }
 
-        LocalSkinLeft.Link(LoadedSprites);
         // milky/dune slots often keep experiment* filenames. map them onto the live sprite names.
         SpeciesAliases.Add(LoadedSprites, ActiveSpecies);
         SkinTrace.Event("load-slot", SkinTrace.SlotSummary(character, LoadedSprites, ActiveSpecies));
@@ -562,7 +560,7 @@ public class SpriteReplacerPlugin : MonoBehaviour {
 
     private static void LoadSpritesFromFolder(string character, string subfolder) {
         LegacySkinFolder.Load(Path.Combine(SlotDirectory(character), subfolder), subfolder == "WoundView",
-            LoadedSprites, ColoredWoundSprites, LocalSkinLeft.LoadFile);
+            LoadedSprites, ColoredWoundSprites);
     }
 
     private static void LoadSpritesFromJson(string character) {
@@ -582,7 +580,7 @@ public class SpriteReplacerPlugin : MonoBehaviour {
         }
 
         foreach (KeyValuePair<string, Sprite> pair in lefts) {
-            LocalSkinLeft.Add(pair.Key, pair.Value);
+            LoadedSprites[pair.Key + SideSprites.LeftSuffix] = pair.Value;
         }
     }
 
@@ -628,7 +626,13 @@ public class SpriteReplacerPlugin : MonoBehaviour {
     }
 
     public static void ApplyReplacement(Limb limb) {
-        if (!MpBody.CanApply(limb.body)) {
+        if (limb == null) {
+            return;
+        }
+
+        Body body = limb.body;
+        EnsureDirectionWatcher(body);
+        if (!MpBody.CanApply(body)) {
             return;
         }
 
@@ -636,14 +640,24 @@ public class SpriteReplacerPlugin : MonoBehaviour {
         if (sr != null && sr.sprite != null) {
             DefaultSpriteExport.Capture(sr.sprite);
 
-            if (LoadedSprites.TryGetValue(sr.sprite.name, out Sprite replacement)) {
+            LimbSide limbSide = LimbParts.Of(limb.gameObject.name);
+            if (TryGetSprite(LoadedSprites, sr.sprite.name, body, limbSide,
+                out Sprite replacement, out bool side)) {
                 sr.sprite = replacement;
             }
+
+            ApplySideFlip(sr, side, body);
         }
     }
 
     public static void ApplyReplacementToTail(TailScript tail) {
-        if (!MpBody.CanApply(tail.GetComponentInParent<Body>())) {
+        if (tail == null) {
+            return;
+        }
+
+        Body body = tail.GetComponentInParent<Body>();
+        EnsureDirectionWatcher(body);
+        if (!MpBody.CanApply(body)) {
             return;
         }
 
@@ -651,10 +665,108 @@ public class SpriteReplacerPlugin : MonoBehaviour {
         if (sr != null && sr.sprite != null) {
             DefaultSpriteExport.Capture(sr.sprite);
 
-            if (LoadedSprites.TryGetValue(sr.sprite.name, out Sprite replacement)) {
+            if (TryGetSprite(LoadedSprites, sr.sprite.name, body, LimbSide.None,
+                out Sprite replacement, out bool side)) {
                 sr.sprite = replacement;
             }
+
+            ApplySideFlip(sr, side, body);
         }
+    }
+
+    // reads the most specific sprite for this body and this limb copy. the
+    // order is facing and copy, facing, copy, then the shared file. a side
+    // sprite keeps the base name, so the next direction change finds the
+    // other side.
+    internal static bool TryGetSprite(IReadOnlyDictionary<string, Sprite> sprites, string name,
+        Body body, LimbSide limbSide, out Sprite sprite, out bool side) {
+        sprite = null;
+        side = false;
+        if (sprites == null || string.IsNullOrEmpty(name)) {
+            return false;
+        }
+
+        bool hasBody = body != null;
+
+        if (hasBody && limbSide != LimbSide.None &&
+            sprites.TryGetValue(SideSprites.Key(name, true, body.isRight, limbSide), out sprite)) {
+            side = true;
+            return true;
+        }
+
+        if (hasBody && sprites.TryGetValue(SideSprites.Key(name, true, body.isRight, LimbSide.None),
+            out sprite)) {
+            side = true;
+            return true;
+        }
+
+        // a copy-only file is drawn in the stock orientation, so it does not
+        // cancel the body mirror.
+        if (limbSide != LimbSide.None &&
+            sprites.TryGetValue(SideSprites.Key(name, false, false, limbSide), out sprite)) {
+            return true;
+        }
+
+        return sprites.TryGetValue(name, out sprite);
+    }
+
+    // the game mirrors the body with a negative X scale. a side sprite is
+    // drawn as it appears on screen, so flip it in local space to cancel the
+    // body mirror.
+    internal static bool IsMirrored(Body body) {
+        return body != null && body.transform.lossyScale.x < 0f;
+    }
+
+    internal static void ApplySideFlip(SpriteRenderer renderer, bool side, Body body) {
+        if (renderer == null) {
+            return;
+        }
+
+        bool flip = side && IsMirrored(body);
+        if (renderer.flipX != flip) {
+            renderer.flipX = flip;
+        }
+    }
+
+    // the game flips the body scale in SwitchDir. a direction change must
+    // re-read the side for every part of that body.
+    internal static void OnBodyDirectionChanged(Body body) {
+        if (body == null) {
+            return;
+        }
+
+        BodySkinBinding binding = body.GetComponent<BodySkinBinding>();
+        if (binding != null) {
+            binding.Apply();
+            return;
+        }
+
+        if (!MpBody.CanApply(body)) {
+            return;
+        }
+
+        foreach (Limb limb in body.GetComponentsInChildren<Limb>(true)) {
+            ApplyReplacement(limb);
+        }
+        foreach (TailScript tail in body.GetComponentsInChildren<TailScript>(true)) {
+            ApplyReplacementToTail(tail);
+        }
+        foreach (FacialExpression face in body.GetComponentsInChildren<FacialExpression>(true)) {
+            SkinFace.ApplyReplacementToFace(face);
+        }
+    }
+
+    internal static void EnsureDirectionWatcher(Body body) {
+        if (body == null) {
+            return;
+        }
+
+        SkinDirectionWatcher watcher = body.GetComponent<SkinDirectionWatcher>();
+        if (watcher == null) {
+            watcher = body.gameObject.AddComponent<SkinDirectionWatcher>();
+        }
+
+        watcher.Bind(body);
     }
 
     public static bool IsDefaultSlotName(string slot) {
