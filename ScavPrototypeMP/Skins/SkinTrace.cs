@@ -269,6 +269,10 @@ internal static class SkinTrace {
     }
 
     static void Write(bool problem, string line) {
+        if (!log.verbose) {
+            return;
+        }
+
         try {
             ManualLogSource source = SpriteReplacerPlugin.Log;
             if (source != null) {
